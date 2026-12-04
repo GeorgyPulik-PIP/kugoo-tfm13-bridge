@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Kugoo TF-M13 Bridge — железо и протоколы</title>
+<style>
+  :root{
+    --ink:#111827; --muted:#5b6577; --line:#d8dee9; --bg:#ffffff;
+    --accent:#0b5fff; --accent2:#0f766e; --warn:#b45309; --code:#f4f6fa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#eef1f6;color:var(--ink);
+       font:15px/1.55 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  .page{max-width:1040px;margin:24px auto;background:var(--bg);
+        padding:40px 48px;border-radius:10px;box-shadow:0 2px 16px rgba(15,23,42,.08)}
+  h1{font-size:30px;margin:0 0 6px}
+  h2{font-size:21px;margin:38px 0 12px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+  h3{font-size:16px;margin:22px 0 8px;color:var(--accent2)}
+  .sub{color:var(--muted);margin:0 0 26px}
+  table{border-collapse:collapse;width:100%;margin:12px 0 18px;font-size:14px}
+  th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+  th{background:#f6f8fc;font-weight:600}
+  td code,p code,li code{background:var(--code);padding:1px 5px;border-radius:4px;
+        font:13px/1.4 ui-monospace,Consolas,"Courier New",monospace}
+  pre{background:#0f172a;color:#e2e8f0;padding:14px 16px;border-radius:8px;overflow:auto;
+      font:13px/1.5 ui-monospace,Consolas,monospace}
+  .note{border-left:4px solid var(--accent);background:#f0f6ff;padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0}
+  .warn{border-left:4px solid var(--warn);background:#fff7ed;padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .card{border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .card h4{margin:0 0 8px;font-size:15px}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;
+       background:#e7eefc;color:#1d4ed8;margin-left:6px;vertical-align:2px}
+  .legend{font-size:13px;color:var(--muted)}
+  ul{margin:8px 0 8px 18px;padding:0}
+  .mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+  .flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0}
+  .box{border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#fbfcfe;min-width:130px;text-align:center}
+  .box b{display:block;font-size:14px}
+  .box span{font-size:12px;color:var(--muted)}
+  .arrow{color:var(--accent);font-size:20px}
+  @media print{body{background:#fff}.page{box-shadow:none;margin:0;max-width:none;padding:0 8mm}}
+</style>
+</head>
+<body>
+<div class="page">
+
+<h1>Kugoo TF-M13 Bridge</h1>
+<p class="sub">Документация: распиновка, схема соединений, побайтовые протоколы дисплея TF-M13 и VESC, формулы, настройки и команды.<br>
+Прошивка: <code>src/main.c</code> · платформа: STM32F407VGT6 (DevEBox STM32F4XX-M) · PlatformIO.</p>
+
+<h2>1. Что делает устройство</h2>
+<p>Дисплей <b>TF-M13</b> (Kugoo) штатно работает только с оригинальным контроллером и не умеет говорить с VESC. Плата-мост отвечает дисплею как «родной» контроллер (скорость, режимы, ручка газа), а с VESC общается по UART командами тока и лимита ERPM.</p>
+
+<div class="flow">
+  <div class="box"><b>Дисплей TF-M13 V0.32</b><span>UART 9600, логика 5 В</span></div>
+  <div class="arrow">⇄</div>
+  <div class="box" style="border-color:#0b5fff;background:#f5f9ff"><b>Преобразователь уровней</b><span>BSS138, 5 В ⇄ 3.3 В</span></div>
+  <div class="arrow">⇄</div>
+  <div class="box"><b>STM32F407</b><span>мост + USB-лог</span></div>
+  <div class="arrow">⇄</div>
+  <div class="box"><b>VESC 75/100 V2</b><span>UART 115200, 3.3 В</span></div>
+</div>
+<div class="flow">
+  <div class="box"><b>ПК (Windows)</b><span>COM19, USB CDC</span></div>
+  <div class="arrow">←</div>
+  <div class="box"><b>STM32F407</b><span>лог / команды</span></div>
+</div>
+
+<h2>2. Распиновка STM32</h2>
+<table>
+  <tr><th style="width:90px">Пин</th><th style="width:150px">Функция</th><th>Куда идёт</th><th style="width:150px">Уровни / AF</th></tr>
+  <tr><td><code>PB10</code></td><td>USART3_TX</td><td>LV2 преобразователя уровней → HV2 → <b>жёлтый</b> провод, вход RX дисплея</td><td>3.3 В, AF7</td></tr>
+  <tr><td><code>PB11</code></td><td>USART3_RX</td><td>LV1 ← HV1 ← <b>зелёный</b> провод, выход TX дисплея</td><td>3.3 В, AF7</td></tr>
+  <tr><td><code>PC6</code></td><td>USART6_TX</td><td>RX VESC</td><td>3.3 В, AF8</td></tr>
+  <tr><td><code>PC7</code></td><td>USART6_RX</td><td>TX VESC</td><td>3.3 В, AF8</td></tr>
+  <tr><td><code>PA9</code></td><td>USART1_TX</td><td>отладочный вывод, 115200</td><td>3.3 В</td></tr>
+  <tr><td><code>PA1</code></td><td>LED D2</td><td>индикация, активный низкий</td><td>—</td></tr>
+  <tr><td><code>PA11 / PA12</code></td><td>USB_FS_DM / DP</td><td>разъём <b>J5</b> платы (micro-USB) → ПК, CDC «TFM13 Bridge VCP», COM19</td><td>VID 0483, PID 5740</td></tr>
+  <tr><td><code>3V3</code> / <code>GND</code></td><td>питание</td><td>3.3 В для STM32; земля общая с VESC и дисплеем</td><td>—</td></tr>
+</table>
+
+<div class="warn">
+<b>Питание преобразователя уровней.</b> На разъёме дисплея нет 5 В, поэтому HV-сторона питается от линии газа ≈4.3 В. Если появится стабильные 5 В — переключить HV на них.
+</div>
+
+<h3>2.1. Преобразователь уровней (обязателен)</h3>
+<p>Дисплей работает по логике <b>5 В</b>, STM32 — по <b>3.3 В</b>. Прямое соединение TX дисплея с PB11 недопустимо: это подача 5 В на вход, не терпящий 5 В. Между ними стоит <b>двунаправленный модуль на BSS138 (4 канала)</b>.</p>
+<table>
+  <tr><th style="width:150px">Вывод модуля</th><th style="width:150px">Подключение</th><th>Назначение</th></tr>
+  <tr><td><code>LV</code></td><td>3.3 В платы</td><td>питание низковольтной стороны</td></tr>
+  <tr><td><code>GND</code> (LV)</td><td>GND платы</td><td>общая земля</td></tr>
+  <tr><td><code>HV</code></td><td>≈4.3 В с линии газа</td><td>питание высоковольтной стороны (5 В на разъёме дисплея нет)</td></tr>
+  <tr><td><code>GND</code> (HV)</td><td>GND дисплея</td><td><b>обязательно соединить</b> с GND платы, иначе уровни «плывут» и дисплей молчит</td></tr>
+  <tr><td><code>LV1 ← HV1</code></td><td>HV1 ← TX дисплея (зелёный) · LV1 → PB11</td><td>приём кадров дисплея</td></tr>
+  <tr><td><code>LV2 → HV2</code></td><td>LV2 ← PB10 · HV2 → RX дисплея (жёлтый)</td><td>ответ дисплею</td></tr>
+  <tr><td><code>LV3, LV4</code></td><td>—</td><td>свободны</td></tr>
+</table>
+<div class="note">
+Почему не резистивный делитель: линия TX дисплея идёт <b>в обе стороны</b> по смыслу (мы отвечаем по своей линии), а делитель работает только в одну и портит фронты на 9600 бод при длинных проводах. Модуль BSS138 двунаправленный и стоит копейки.
+</div>
+
+<h3>Схема соединений</h3>
+<pre>
+Дисплей TF-M13 (4-pin)                     Плата-мост (DevEBox F407)
+  +5V  ─────────────── питание ────────────  5V (не одновременно с USB!)
+  GND  ─────────────── общий  ──────────────  GND
+  TX (зелёный) ──── HV1 ──[ур.]── LV1 ──────  PB11  USART3_RX
+  RX (жёлтый)  ──── HV2 ──[ур.]── LV2 ──────  PB10  USART3_TX
+
+VESC 75/100 V2 (UART, 3.3 В)
+  TX  ──────────────────────────────────────  PC7   USART6_RX
+  RX  ──────────────────────────────────────  PC6   USART6_TX
+  GND ──────────────────────────────────────  GND
+
+ПК
+  USB micro (J5) ───────────────────────────  PA11/PA12   CDC, COM19
+</pre>
+
+<h3>Плата дисплея</h3>
+<div class="card">
+  <h4>Плата дисплея: TF-M13 <span class="tag">V0.32</span></h4>
+  <p class="legend">Маркировка платы: <b>TF-M13 V0.32</b> (шелкография). Шильдик корпуса: <b>Product Name TFM13</b>, <b>Standard Version</b>, <b>Input Voltage 36–72 В</b>, дата выпуска <b>2024.07.26</b>.</p>
+  <p class="legend">Разъём дисплея — 4 контакта в один ряд: <code>+5V</code>, <code>GND</code>, <code>TX</code>, <code>RX</code> (со стороны дисплея TX — это его выход, идёт на вход платы). Логика 5 В, поэтому обязателен двунаправленный преобразователь уровней (например, BSS138 4-канальный модуль).</p>
+  <p class="legend">Прошивка поддерживает два варианта ответа: <b>JX-168</b> (Kugoo M2/M4, 14 байт, XOR — рабочий) и <b>G2 Pro</b> (20 байт, CRC-16/MODBUS). Переключение — переменная <code>g_variant</code>.</p>
+</div>
+
+<figure style="margin:0 0 16px">
+  <img src="img/assembly.jpg" alt="Сборка: плата дисплея, STM32, преобразователь уровней, ручка газа" style="width:100%;border:1px solid var(--line);border-radius:10px">
+  <figcaption class="legend" style="margin-top:6px">Сборка: плата дисплея TF-M13 (справа), DevEBox STM32F407 (слева), модуль преобразователя уровней (синяя плата), ручка газа с датчиком Холла.</figcaption>
+</figure>
+
+<div class="grid" style="align-items:start">
+  <figure style="margin:0">
+    <img src="img/display-case.jpg" alt="Корпус дисплея с шильдиком TFM13" style="width:100%;height:330px;object-fit:cover;object-position:center 30%;border:1px solid var(--line);border-radius:10px">
+    <figcaption class="legend" style="margin-top:6px">Корпус дисплея и шильдик: <b>Product Name TFM13</b>, Standard Version, 36–72 В, дата 2024.07.26.</figcaption>
+  </figure>
+  <figure style="margin:0">
+    <img src="img/display-pcb.jpg" alt="Плата дисплея TF-M13 V0.32 крупным планом" style="width:100%;height:330px;object-fit:cover;object-position:center 30%;border:1px solid var(--line);border-radius:10px">
+    <figcaption class="legend" style="margin-top:6px">Плата дисплея крупным планом: шелкография <b>TF-M13 V0.32</b> в левом нижнем углу, рядом разъём и рассыпуха узла питания.</figcaption>
+  </figure>
+</div>
+
+<h2>3. Протокол дисплея TF-M13</h2>
+
+<h3>3.1. Кадр дисплея (запрос), 21 байт</h3>
+<p>Формат: <code>01 15 01 … XOR</code>. Полезная нагрузка <b>замаскирована</b>: каждый байт начиная с индекса 3 сдвинут на константу <code>K</code>.</p>
+<pre>K = byte[3] − 0x02          // байт [3] в исходном кадре — команда 0x02
+d[i] = f[i] − K             // i = 3 … 20 — «чистая» нагрузка
+контроль: XOR всех байт кадра = последний байт</pre>
+
+<table>
+  <tr><th style="width:80px">Смещ.</th><th style="width:170px">Поле</th><th>Тип / смысл</th></tr>
+  <tr><td><code>0x00</code></td><td>заголовок</td><td>всегда <code>0x01</code></td></tr>
+  <tr><td><code>0x01</code></td><td>длина</td><td><code>0x15</code> = 21 байт</td></tr>
+  <tr><td><code>0x02</code></td><td>адрес</td><td><code>0x01</code></td></tr>
+  <tr><td><code>0x03</code></td><td>команда + маска</td><td>код <code>0x02</code>, он же задаёт <code>K = f[3] − 0x02</code></td></tr>
+  <tr><td><code>0x04</code></td><td>режим</td><td><code>0x05</code> = L1 (25 км/ч), <code>0x0A</code> = L2 (45), <code>0x0F</code> = L3 (без предела)</td></tr>
+  <tr><td><code>0x05</code></td><td>флаги</td><td>бит <code>0x80</code> — база, <code>0x10</code> — свет</td></tr>
+  <tr><td><code>0x06–0x07</code></td><td>полюса</td><td>LE, значение дисплея (у нас 30 магнитов = 15 пар)</td></tr>
+  <tr><td><code>0x08–0x09</code></td><td>диаметр колеса</td><td>LE, кодировка дисплея: дюймы = (значение − 658) / 2</td></tr>
+  <tr><td><code>0x0A</code></td><td>рекуперация / разгон</td><td>старший ниббл — рекуперация, младший — ускорение</td></tr>
+  <tr><td><code>0x0C–0x0D</code></td><td>профиль</td><td>LE</td></tr>
+  <tr><td><code>0x0E–0x0F</code></td><td>конфигурация батареи</td><td>LE</td></tr>
+  <tr><td><code>0x10–0x11</code></td><td><b>газ</b></td><td>BE, 0…300 (полный ход)</td></tr>
+  <tr><td><code>0x12</code></td><td>индикаторы, младший</td><td>бит <code>0x20</code> = тормоз</td></tr>
+  <tr><td><code>0x13</code></td><td>индикаторы, старший</td><td>—</td></tr>
+  <tr><td><code>0x14</code></td><td>XOR</td><td>контрольная сумма первых 20 байт</td></tr>
+</table>
+
+<h3>3.2. Ответ платы (JX-168, Kugoo M2/M4), 14 байт</h3>
+<table>
+  <tr><th style="width:70px">Байт</th><th style="width:110px">Значение</th><th>Смысл</th></tr>
+  <tr><td>0</td><td><code>0x02</code></td><td>старт</td></tr>
+  <tr><td>1</td><td><code>0x0E</code></td><td>длина 14</td></tr>
+  <tr><td>2</td><td><code>0x01</code></td><td>адрес</td></tr>
+  <tr><td>3</td><td><code>0x00</code> / <code>0x80</code></td><td>статус; <code>0x80</code> — периодический хэндшейк (каждый 50-й пакет)</td></tr>
+  <tr><td>4</td><td><code>0x80</code></td><td>флаг</td></tr>
+  <tr><td>5–6</td><td><code>0x00 0x00</code></td><td>резерв</td></tr>
+  <tr><td>7</td><td><code>0x05</code></td><td>фиксированный</td></tr>
+  <tr><td>8–9</td><td><code>spd_H spd_L</code></td><td><b>скорость</b>, BE, в единицах raw</td></tr>
+  <tr><td>10–11</td><td><code>0x00 0x00</code></td><td>резерв</td></tr>
+  <tr><td>12</td><td><code>0xFF</code></td><td>фиксированный</td></tr>
+  <tr><td>13</td><td>XOR</td><td>XOR байт 0…12</td></tr>
+</table>
+
+<div class="note">
+<b>Почему именно 14 байт.</b> Проверено на живом дисплее: 14-байтный ответ JX-168 работает, 16-байтный кадр G2 Pro даёт ошибку <b>E-009</b> при живом обмене, 21-байтный — <b>E-006</b>.
+</div>
+
+<h3>3.3. Кодирование скорости</h3>
+<pre>raw = 2550 · (30 / полюса) · (100 / диаметр_дюймы) · 0.92 / (v + 0.5)
+raw = clamp(raw, 0x0008 … 0x0DAC)      // 0x0DAC = 3500 = «0 км/ч»</pre>
+<ul>
+  <li><code>0.92</code> — калибровка под конкретный дисплей (он считает по ~2800 вместо 3035);</li>
+  <li><code>+0.5</code> — дисплей <b>отбрасывает дробную часть</b>, смещение заставляет его округлять как VESC;</li>
+  <li>проверено: 25 км/ч → дисплей 25, 45 → 45; на L3 (без предела) 66/67 — попадание в ±1.</li>
+</ul>
+
+<h2>4. Протокол VESC</h2>
+<p>Бинарный кадр: <code>0x02 | длина | payload | CRC16 | 0x03</code>, CRC-16/CCITT-FALSE (poly <code>0x1021</code>, init 0), старший байт первым.</p>
+<pre>02 01 04 crc_H crc_L 03        // запрос COMM_GET_VALUES, 20 Гц</pre>
+
+<h3>4.1. Поля ответа COMM_GET_VALUES (id 0x04, 74 байта)</h3>
+<table>
+  <tr><th style="width:120px">Смещение</th><th style="width:110px">Поле</th><th>Масштаб</th></tr>
+  <tr><td><code>1–2</code></td><td>temp_fet</td><td>0.1 °C</td></tr>
+  <tr><td><code>21–22</code></td><td>duty</td><td>÷ 1000</td></tr>
+  <tr><td><code>23–26</code></td><td><b>ERPM</b></td><td>int32, об/мин электрические</td></tr>
+  <tr><td><code>27–28</code></td><td>напряжение</td><td>0.1 В</td></tr>
+</table>
+
+<h3>4.2. Команды, которые отправляет плата</h3>
+<table>
+  <tr><th style="width:80px">ID</th><th style="width:230px">Команда</th><th>Формат payload</th></tr>
+  <tr><td><code>0x06</code></td><td>COMM_SET_CURRENT</td><td>int32, ток × 1000 (масштаб <code>c=</code>)</td></tr>
+  <tr><td><code>0x07</code></td><td>COMM_SET_CURRENT_BRAKE</td><td>int32, ток торможения</td></tr>
+  <tr><td><code>0x5B</code></td><td>COMM_GET_MCCONF_TEMP</td><td>нет — чтение временного конфига</td></tr>
+  <tr><td><code>0x30</code></td><td>COMM_SET_MCCONF_TEMP</td><td><code>0x30 00 00 00 00</code> + 10 float BE (см. ниже)</td></tr>
+</table>
+
+<h3>4.3. Поля MCCONF_TEMP (10 float, BE)</h3>
+<table>
+  <tr><th style="width:40px">#</th><th style="width:210px">Поле</th><th>Что пишем</th></tr>
+  <tr><td>1</td><td>cur_min_scale</td><td>1.0 — без блокировки тока</td></tr>
+  <tr><td>2</td><td>cur_max_scale</td><td>1.0</td></tr>
+  <tr><td>3</td><td>min_erpm</td><td>−лимит</td></tr>
+  <tr><td>4</td><td><b>max_erpm</b></td><td><b>лимит скорости</b> = км/ч × 308</td></tr>
+  <tr><td>5–6</td><td>min_duty / max_duty</td><td>из прочитанного конфига</td></tr>
+  <tr><td>7–8</td><td>watt_min / watt_max</td><td>из прочитанного конфига</td></tr>
+  <tr><td>9–10</td><td>in_curr_min / in_curr_max</td><td>из прочитанного конфига</td></tr>
+</table>
+<div class="note">
+Плата читает конфиг (0x5B) один раз, затем раз в 50 мс пишет лимит (0x30). VESC Tool при сохранении ругается «Parameters truncated» на эти значения — это нормально, они временные и перезаписываются.
+</div>
+
+<h3>4.4. Формулы</h3>
+<pre>скорость:  v = ERPM / 15 · 0.8482 м · 0.06 · 0.93    [км/ч]
+           (15 пар полюсов, колесо 270 мм, коэффициент калибровки 0.93)
+
+лимит:     ERPM_лимит = км/ч · 308
+           L1 25 км/ч → 7700        L2 45 км/ч → 13860
+           L3 66 км/ч → 20328</pre>
+
+<h2>5. Газ и ток</h2>
+<table>
+  <tr><th style="width:250px">Параметр</th><th style="width:90px">Значение</th><th>Смысл / команда</th></tr>
+  <tr><td>мёртвая зона <code>g_thr_min</code></td><td>5</td><td>ниже — газ считается отпущенным (<code>tn=</code>)</td></tr>
+  <tr><td>полный ход <code>g_thr_max</code></td><td>320</td><td>дисплей отдаёт 0…300 (<code>tx=</code>)</td></tr>
+  <tr><td>кривая <code>g_thr_exp</code></td><td>0.45</td><td>&lt;1 — резче в начале (<code>e=</code>)</td></tr>
+  <tr><td>фильтр газа</td><td>0.12 / 0.60</td><td>нажатие плавно, отпускание быстро</td></tr>
+  <tr><td>подтверждение</td><td>3 кадра</td><td>защита от одиночных всплесков датчика</td></tr>
+  <tr><td>макс. ток <code>g_imax</code></td><td>30 А</td><td><code>i=</code>, ток = n × i_max, но не ниже 6 А при движении</td></tr>
+  <tr><td>рампа тока</td><td>10 % / 20 мс</td><td>плавный подъём</td></tr>
+  <tr><td>масштаб тока <code>g_cscale</code></td><td>1000</td><td><code>c=</code>, пересчёт в единицы VESC</td></tr>
+</table>
+<p><b>Логика:</b> положение ручки задаёт <b>цель по скорости</b> (0 → предел режима); предел ERPM в VESC плавно подтягивается к цели (шаг пропорционален оборотам), ток — подпор, чтобы разгон был бодрым. При отпускании газа цель сразу уходит на предел режима, ток 0 — накат.</p>
+<p><b>Известное ограничение:</b> у дисплея есть механическая/сенсорная нулевая зона ≈5 мм хода (он отдаёт ровно 0) — программно не компенсируется.</p>
+
+<h2>6. Режимы</h2>
+<table>
+  <tr><th style="width:90px">Код</th><th style="width:130px">Режим</th><th style="width:130px">Предел</th><th>ERPM</th></tr>
+  <tr><td><code>0x05</code></td><td>L1</td><td>25 км/ч</td><td>7700</td></tr>
+  <tr><td><code>0x0A</code></td><td>L2</td><td>45 км/ч</td><td>13860</td></tr>
+  <tr><td><code>0x0F</code></td><td>L3</td><td>66 км/ч</td><td>20328</td></tr>
+</table>
+
+<h2>7. USB-команды (COM19, 115200)</h2>
+<table>
+  <tr><th style="width:150px">Команда</th><th>Действие</th></tr>
+  <tr><td><code>i=30</code></td><td>максимальный ток, А</td></tr>
+  <tr><td><code>c=1000</code></td><td>масштаб тока для VESC</td></tr>
+  <tr><td><code>s=0.93</code></td><td>коэффициент пересчёта ERPM → км/ч</td></tr>
+  <tr><td><code>k=0.92</code></td><td>коэффициент дисплея (raw)</td></tr>
+  <tr><td><code>e=0.45</code></td><td>кривая газа</td></tr>
+  <tr><td><code>tn=5</code>, <code>tx=320</code></td><td>мёртвая зона и полный ход</td></tr>
+  <tr><td><code>v=25</code>, <code>v=off</code></td><td>тестовая скорость без VESC / отключить</td></tr>
+  <tr><td><code>b3=0x8E</code></td><td>подмена байта ответа (отладка)</td></tr>
+  <tr><td><code>r</code></td><td>сбросить подмены</td></tr>
+</table>
+
+<h3>Что в логе</h3>
+<pre>p=956 k=82 raw=0070 thr=300 md=05 ln=74 vp=2289 bad=0 v=24.2 r6=180929 vin=478 duty=358 rpm=7693
+T300                     // поток газа 10 Гц
+tx 01 15 01 …            // кадр дисплея
+rx 02 0E 01 …            // наш ответ</pre>
+
+<h2>8. Прошивка</h2>
+<div class="grid" style="align-items:start">
+  <div class="card">
+    <h4>DFU по USB (надёжно)</h4>
+    <ol>
+      <li><code>BOOT0</code> → 3V3, нажать RESET</li>
+      <li><code>dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D firmware.bin</code></li>
+      <li><code>BOOT0</code> → 0, RESET</li>
+    </ol>
+    <p class="legend">Путь: <code>%USERPROFILE%\.platformio\packages\tool-dfuutil\bin\dfu-util.exe</code></p>
+  </div>
+  <div class="card">
+    <h4>ST-Link (SWD)</h4>
+    <p class="legend"><code>pio run -t upload</code>. SWDIO → PA13, SWCLK → PA14, GND, 3.3 В. Плохие dupont-провода дают <code>init mode failed</code> — держите их короче 15 см и подальше от UART-линий.</p>
+  </div>
+</div>
+
+<h2>9. Настройки VESC</h2>
+<ul>
+  <li><b>App to Use = UART</b>, App Timeout 500 мс (мастер-визард UART не предлагает — только App Settings → General).</li>
+  <li><b>Motor Poles</b> = 15 пар (30 магнитов), диаметр колеса 270 мм.</li>
+  <li>Прошивка VESC <b>6.02</b>: в 7.x другой размер пакета <code>COMM_GET_VALUES</code> и смещения полей.</li>
+  <li>Если сделана калибровка холлов — <b>Sensor Mode = Hall Sensors</b> (иначе низкие обороты «троят»).</li>
+</ul>
+
+<h2>10. Карта кода</h2>
+<table>
+  <tr><th style="width:250px">Функция</th><th>Назначение</th></tr>
+  <tr><td><code>USART3_IRQHandler</code></td><td>приём и сборка кадров дисплея</td></tr>
+  <tr><td><code>parse_tx</code></td><td>снятие маски K, разбор полей</td></tr>
+  <tr><td><code>frame_ok</code></td><td>проверка XOR / CRC-16</td></tr>
+  <tr><td><code>build_response</code></td><td>ответ JX-168 (14 байт) или G2 Pro</td></tr>
+  <tr><td><code>speed_to_raw</code></td><td>км/ч → raw для дисплея</td></tr>
+  <tr><td><code>USART6_IRQHandler</code>, <code>vesc_payload</code></td><td>приём и разбор пакетов VESC</td></tr>
+  <tr><td><code>vesc_send_cmd</code>, <code>vesc_frame</code></td><td>отправка команд VESC</td></tr>
+  <tr><td><code>vesc_limits</code></td><td>чтение и запись MCCONF_TEMP (лимит ERPM)</td></tr>
+  <tr><td><code>thr_norm</code>, <code>vesc_control</code></td><td>нормировка газа, кривая, ток</td></tr>
+  <tr><td><code>usb_log</code>, <code>USB_Command_Handler</code></td><td>лог и команды по USB</td></tr>
+</table>
+
+<p class="legend" style="margin-top:28px">Документ описывает состояние прошивки на момент сборки 19 232 Б (Flash 1.8 %, RAM 2.4 %).</p>
+
+</div>
+</body>
+</html>

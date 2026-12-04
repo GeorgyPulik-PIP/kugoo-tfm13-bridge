@@ -1,0 +1,23 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# сборки
+*.bin
+*.elf
+*.hex
+*.map
+
+# артефакты MultiTool
+.multitool/
+
+# ОС
+Thumbs.db
+desktop.ini
+.DS_Store
