@@ -2,7 +2,16 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>Kugoo TF-M13 Bridge — железо и протоколы</title>
+<title>Протокол дисплея Kugoo TF-M13 и VESC — распиновка STM32F407</title>
+<meta name="description" content="Побайтовое описание протокола дисплея Kugoo TF-M13 (21-байтный кадр, маска K, ответ JX-168 14 байт) и VESC (COMM_GET_VALUES, MCCONF_TEMP), распиновка STM32F407, формулы скорости и лимита ERPM.">
+<meta name="keywords" content="tf-m13, kugoo, протокол дисплея, vesc uart, comm_get_values, mcconf_temp, stm32f407, распиновка, jx-168, erpm">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://georgypulik-pip.github.io/kugoo-tfm13-bridge/hardware-protocol.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Протокол дисплея Kugoo TF-M13 и VESC">
+<meta property="og:description" content="Распиновка, побайтовые таблицы кадров, формулы скорости и лимита ERPM для моста TF-M13 ↔ VESC.">
+<meta property="og:url" content="https://georgypulik-pip.github.io/kugoo-tfm13-bridge/hardware-protocol.html">
+<meta property="og:image" content="https://georgypulik-pip.github.io/kugoo-tfm13-bridge/img/assembly.jpg">
 <style>
   :root{
     --ink:#111827; --muted:#5b6577; --line:#d8dee9; --bg:#ffffff;

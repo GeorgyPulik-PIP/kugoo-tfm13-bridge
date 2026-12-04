@@ -3,7 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kugoo TF-M13 → VESC Bridge — документация</title>
+<title>Kugoo TF-M13 → VESC: мост на STM32 — документация и прошивка</title>
+<meta name="description" content="Как подключить дисплей Kugoo TF-M13 (TF-M13 V0.32) к контроллеру VESC: распиновка STM32F407, преобразователь уровней, протокол дисплея 21/14 байт, лимит ERPM, режимы 25/45/66 км/ч. Открытая прошивка на GitHub.">
+<meta name="keywords" content="kugoo, kugoo m2, kugoo m4, tf-m13, tfm13, vesc, vesc 75/100, stm32, stm32f407, прошивка, мост uart, дисплей vesc, электрический самокат, e-scooter, esc, platformio">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://georgypulik-pip.github.io/kugoo-tfm13-bridge/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kugoo TF-M13 → VESC Bridge">
+<meta property="og:title" content="Kugoo TF-M13 → VESC: мост на STM32F407">
+<meta property="og:description" content="Дисплей Kugoo TF-M13 работает с VESC: распиновка, протокол, прошивка и инструкция по переносу на другие платы.">
+<meta property="og:url" content="https://georgypulik-pip.github.io/kugoo-tfm13-bridge/">
+<meta property="og:image" content="https://georgypulik-pip.github.io/kugoo-tfm13-bridge/img/assembly.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Kugoo TF-M13 → VESC Bridge",
+  "description": "Прошивка-мост между дисплеем Kugoo TF-M13 и контроллером VESC на STM32F407",
+  "codeRepository": "https://github.com/GeorgyPulik-PIP/kugoo-tfm13-bridge",
+  "programmingLanguage": "C",
+  "license": "https://opensource.org/licenses/MIT",
+  "author": {"@type": "Person", "name": "GeorgyPulik-PIP"}
+}
+</script>
 <style>
   :root{--ink:#111827;--muted:#5b6577;--line:#d8dee9;--accent:#0b5fff;--card:#fbfcfe}
   *{box-sizing:border-box}

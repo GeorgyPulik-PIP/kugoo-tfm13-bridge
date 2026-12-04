@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://georgypulik-pip.github.io/kugoo-tfm13-bridge/sitemap.xml
