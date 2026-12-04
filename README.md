@@ -1,12 +1,33 @@
 # Kugoo TF-M13 → VESC Bridge
 
+[![PlatformIO](https://img.shields.io/badge/PlatformIO-stm32f407vgt6-orange)](https://platformio.org/)
+[![MCU](https://img.shields.io/badge/MCU-STM32F407-03234b)](https://www.st.com/en/microcontrollers-microprocessors/stm32f407vg.html)
+[![VESC](https://img.shields.io/badge/VESC-firmware%206.02-00b0b0)](https://vesc-project.com/)
+[![Display](https://img.shields.io/badge/display-Kugoo%20TF--M13%20V0.32-2ea44f)](#поддержанные-дисплеи)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-HTML%20%2B%20PDF-informational)](docs/hardware-protocol.html)
+
 **Мост между дисплеем Kugoo TF-M13 и контроллером VESC на STM32F407.**
 
 Дисплей TF-M13 штатно работает только с «родным» контроллером и не умеет общаться с VESC. Плата на STM32 притворяется оригинальным контроллером: отвечает дисплею кадрами скорости, принимает от него режимы (L1/L2/L3) и положение ручки газа, а с VESC говорит по UART — задаёт ток и лимит ERPM.
 
-*Bridge firmware for the Kugoo TF-M13 display (Kugoo M2/M4 family) and a VESC controller. The MCU emulates the stock controller's UART protocol and translates throttle/mode input into VESC commands.*
+> *Bridge firmware that makes the Kugoo TF-M13 display work with a VESC controller. The MCU emulates the stock controller's UART protocol and translates throttle/mode input into VESC commands.*
 
 ---
+
+## Оглавление
+
+- [Что умеет](#что-умеет)
+- [Быстрый старт](#быстрый-старт)
+- [Железо и схема](#железо-и-схема)
+- [Настройки VESC](#настройки-vesc)
+- [Сборка и прошивка](#сборка-и-прошивка)
+- [Команды по USB](#команды-по-usb)
+- [Протоколы](#протоколы)
+- [Перенос на другую плату](#перенос-на-другую-плату)
+- [Известные ограничения](#известные-ограничения)
+- [Структура](#структура)
+- [Лицензия](#лицензия)
 
 ## Что умеет
 
@@ -16,36 +37,44 @@
 - Три режима с дисплея: **L1 = 25 км/ч**, **L2 = 45 км/ч**, **L3 = 66 км/ч** (настраивается).
 - USB-лог и настройка «на ходу» по COM-порту (ток, коэффициенты, кривая газа).
 
-## Железо
+## Быстрый старт
+
+1. **Собрать**: `pio run`
+2. **Прошить**: `pio run -t upload` (ST-Link) или DFU по USB (см. [ниже](#прошивка-через-dfu)).
+3. **Настроить VESC**: App to Use = **UART**, Motor Poles = **15 пар**, колесо **270 мм**, прошивка **6.02**.
+4. **Подключить**: дисплей → преобразователь уровней → PB10/PB11; VESC → PC6/PC7; GND общий.
+5. **Проверить**: открыть COM-порт платы (115200), в логе должны идти `p=`/`v=`/`rx`, а при вращении колеса — рост `v=`.
+
+Если дисплей показывает ошибку — сначала проверьте уровни и землю преобразователя, затем вариант ответа (`g_variant`: JX-168 для TF-M13, G2 Pro для других).
+
+## Железо и схема
 
 | Узел | Что используется |
 |---|---|
-| МК | STM32F407VGT6, плата DevEBox STM32F4XX-M (подойдёт BlackPill F411 с переназначением пинов) |
+| МК | STM32F407VGT6, плата DevEBox STM32F4XX-M (альтернативы — [PORTING.md](PORTING.md)) |
 | Дисплей | Kugoo TF-M13, плата **TF-M13 V0.32**, лог. 5 В, 9600 бод |
 | Преобразователь уровней | двунаправленный модуль BSS138 (5 В ⇄ 3.3 В), **обязателен** |
 | Контроллер | VESC 75/100 V2, прошивка **6.02**, App to Use = UART, 115200 |
 
-### Схема
-
 ```
 Дисплей TF-M13 (4-pin)                     STM32F407 (DevEBox)
   +5V  ──────────────────────────────────   5V (не одновременно с USB!)
-  GND  ──────────────────────────────────   GND
-  TX (зелёный) ── HV1 ─[BSS138]─ LV1 ─────  PB11  USART3_RX
-  RX (жёлтый)  ── HV2 ─[BSS138]─ LV2 ─────  PB10  USART3_TX
+  GND  ───────────────────────────────────   GND
+  TX (зелёный) ── HV1 ─[BSS138]─ LV1 ──────  PB11  USART3_RX
+  RX (жёлтый)  ── HV2 ─[BSS138]─ LV2 ──────  PB10  USART3_TX
 
 VESC 75/100 V2 (UART, 3.3 В)
-  TX  ────────────────────────────────────  PC7   USART6_RX
-  RX  ────────────────────────────────────  PC6   USART6_TX
-  GND ────────────────────────────────────  GND
+  TX  ─────────────────────────────────────  PC7   USART6_RX
+  RX  ─────────────────────────────────────  PC6   USART6_TX
+  GND ─────────────────────────────────────  GND
 
 ПК
-  USB (J5, PA11/PA12) ────────────────────  CDC «TFM13 Bridge VCP», 115200
+  USB (J5, PA11/PA12) ─────────────────────  CDC «TFM13 Bridge VCP», 115200
 ```
 
-HV-сторона преобразователя питается от линии газа ≈4.3 В (на разъёме дисплея нет 5 В).
+HV-сторона преобразователя питается от линии газа ≈4.3 В (на разъёме дисплея нет 5 В). Подробности и таблица выводов модуля — в [документации](docs/hardware-protocol.html).
 
-Фото сборки: [docs/img/assembly.jpg](docs/img/assembly.jpg), плата дисплея: [docs/img/display-pcb.jpg](docs/img/display-pcb.jpg), шильдик: [docs/img/display-case.jpg](docs/img/display-case.jpg).
+Фото: [сборка](docs/img/assembly.jpg) · [плата дисплея](docs/img/display-pcb.jpg) · [шильдик](docs/img/display-case.jpg).
 
 ## Настройки VESC
 
@@ -53,6 +82,7 @@ HV-сторона преобразователя питается от лини�
 - Motor Poles = **15 пар** (30 магнитов), колесо **270 мм**.
 - Прошивка **6.02**: в 7.x другой размер пакета `COMM_GET_VALUES` и другие смещения полей — скорость будет «космической».
 - Если сделана калибровка холлов — `Sensor Mode = Hall Sensors`, иначе на малых оборотах мотор «троит».
+- VESC Tool может ругаться «Parameters truncated» на `max ERPM` — это наши временные лимиты, они перезаписываются каждые 50 мс. Жмите Close.
 
 ## Сборка и прошивка
 
@@ -61,15 +91,20 @@ pio run                 # собрать
 pio run -t upload       # прошить через ST-Link (SWD)
 ```
 
-DFU по USB (надёжнее, если SWD-провода плохие):
+### Прошивка через DFU
+
+Надёжнее, если SWD-провода плохие:
 
 ```powershell
-# BOOT0 → 3V3, нажать RESET
+# 1. BOOT0 → 3V3, нажать RESET (появится «STM32 BOOTLOADER»)
 dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D .pio/build/stm32f407vgt6/firmware.bin
-# BOOT0 → 0, RESET
+# 2. BOOT0 → 0, нажать RESET
 ```
 
-## Команды по USB (115200)
+`dfu-util` есть в PlatformIO: `%USERPROFILE%\.platformio\packages\tool-dfuutil\bin\dfu-util.exe`.
+Готовый бинарник также лежит в [Releases](../../releases).
+
+## Команды по USB
 
 | Команда | Действие |
 |---|---|
@@ -84,22 +119,32 @@ dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D .pio/build/stm32f407vgt6/firmw
 
 ## Протоколы
 
-Подробный разбор — в **[docs/hardware-protocol.html](docs/hardware-protocol.html)** (и [PDF](docs/Kugoo_TFM13_Bridge.pdf)): распиновка, побайтовые таблицы кадров дисплея и VESC, формулы, карта кода.
+Подробный разбор — **[docs/hardware-protocol.html](docs/hardware-protocol.html)** (и [PDF](docs/Kugoo_TFM13_Bridge.pdf)): распиновка, побайтовые таблицы кадров дисплея и VESC, формулы, карта кода.
 
 Коротко:
 
 - **Дисплей, запрос** — 21 байт `01 15 01 … XOR`, нагрузка замаскирована сдвигом `K = byte[3] − 0x02`; газ в `0x10–0x11` (0…300), режим в `0x04`.
-- **Ответ платы** — 14 байт, формат JX-168 (Kugoo M2/M4): `02 0E 01 00 80 00 00 05 spd_H spd_L 00 00 FF XOR`. 16-байтный кадр G2 Pro даёт на этом дисплее E-009, 21-байтный — E-006.
-- **Скорость** — `raw = 2550 · (30/полюса) · (100/диаметр) · 0.92 / (v + 0.5)`, дисплей отбрасывает дробную часть, поэтому смещение +0.5.
+- **Ответ платы** — 14 байт, формат JX-168: `02 0E 01 00 80 00 00 05 spd_H spd_L 00 00 FF XOR`. 16-байтный кадр G2 Pro даёт на этом дисплее E-009, 21-байтный — E-006.
+- **Скорость** — `raw = 2550 · (30/полюса) · (100/диаметр) · 0.92 / (v + 0.5)`.
 - **VESC** — `02 len payload CRC16-CCITT 03`; команды `COMM_SET_CURRENT` (0x06), `COMM_SET_CURRENT_BRAKE` (0x07), `COMM_GET_MCCONF_TEMP` (0x5B), `COMM_SET_MCCONF_TEMP` (0x30).
 - **Лимит скорости** — `max_erpm = км/ч × 308` (25 км/ч → 7700, 45 → 13860).
+
+## Поддержанные дисплеи
+
+| Дисплей | Формат ответа | Статус |
+|---|---|---|
+| Kugoo TF-M13 V0.32 (M2/M4) | JX-168, 14 байт, XOR | проверен на живом самокате |
+| G2 Pro | 20 байт, CRC-16/MODBUS | код есть, на TF-M13 даёт E-009 |
+
+## Перенос на другую плату
+
+Пошаговая инструкция со списком правок и готовым чек-листом — в **[PORTING.md](PORTING.md)**. Кратко: меняются пины и тактирование (`uart_init`, `SystemCoreClock`), при другой серии МК — HAL/`platformio.ini`, остальная логика переносится без изменений.
 
 ## Известные ограничения
 
 - У дисплея есть механическая/сенсорная нулевая зона ≈5 мм хода ручки — он отдаёт ровно `0`, программно не компенсируется.
-- Скорость на дисплее целочисленная и с обрезкой дроби: расхождение с приложением VESC до ±1 км/ч неизбежно.
-- VESC Tool при сохранении ругается «Parameters truncated» на временные лимиты — это нормально, плата перезаписывает их каждые 50 мс.
-- Поддерживается один мотор/один VESC.
+- Скорость на дисплее целочисленная с обрезкой дроби: расхождение с приложением VESC до ±1 км/ч неизбежно.
+- Поддерживается один мотор / один VESC (без CAN-цепочки).
 
 ## Структура
 
@@ -107,11 +152,18 @@ dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D .pio/build/stm32f407vgt6/firmw
 src/main.c            прошивка: дисплей, VESC, газ, USB-лог
 src/usb*, src/usbd*   USB CDC стек
 docs/                 документация (HTML + PDF), фото
-boards/               описание платы
+boards/               описание платы для PlatformIO
 C3_VESC_Bridge/       отдельный проект ESP32-C3 (BLE↔UART, не используется)
 archive/              старые наработки (OLED)
+PORTING.md            перенос на другие платы
 ```
+
+## Участие
+
+Issues и pull request'ы приветствуются. Полезно приложить: модель дисплея и версию платы, прошивку VESC, лог из COM-порта (`p=… v=… rx …`).
 
 ## Лицензия
 
 MIT — см. [LICENSE](LICENSE).
+
+> ⚠️ Работа с VESC, батареями 36–72 В и самокатом связана с риском. Повторяя проект, вы действуете на свой страх и риск.
